@@ -4,8 +4,14 @@ import { buildInstructions } from "./prompt";
 import { toolDefinitions, runTool } from "./tools";
 import { SupportResponseSchema, type SupportResponse } from "./schema";
 import { checkBeforeModel, enforceAfterModel } from "./guardrails";
+import { config } from "./config";
 
-const client = new OpenAI();
+const client = new OpenAI({
+  apiKey: config.OPENAI_API_KEY,
+  timeout: 20_000, // give up after 20 seconds
+  maxRetries: 2,   // the SDK retries rate limits and server errors with backoff
+});
+
 const MAX_TOOL_ROUNDS = 5;
 
 function toInputItem(item: any) {
@@ -26,7 +32,7 @@ export async function answerPlayer(playerId: string, message: string): Promise<S
     return early;
   }
 
-  const model = process.env.OPENAI_MODEL!;
+   const model = config.OPENAI_MODEL;
   const instructions = buildInstructions();
   const input: any[] = [{ role: "user", content: message }];
 
