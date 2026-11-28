@@ -18,8 +18,8 @@ app.post("/chat", async (req, res) => {
     }
 
     try {
-        const reply = await answerPlayer(playerId, message);
-        res.json({ reply });
+        const result = await answerPlayer(playerId, message);
+        res.json({ result });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: "Something went wrong. Please try again." });

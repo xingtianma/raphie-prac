@@ -1,41 +1,61 @@
 import OpenAI from "openai";
+import { zodTextFormat } from "openai/helpers/zod";
 import { buildInstructions } from "./prompt";
 import { toolDefinitions, runTool } from "./tools";
+import { SupportResponseSchema, type SupportResponse } from "./schema";
+import { checkBeforeModel, enforceAfterModel } from "./guardrails";
 
 const client = new OpenAI();
 const MAX_TOOL_ROUNDS = 5;
 
-export async function answerPlayer(playerId: string, message: string): Promise<string> {
-    const model = process.env.OPENAI_MODEL!;
-    const instructions = buildInstructions();
-    const input: any[] = [{ role: "user", content: message }];
+function toInputItem(item: any) {
+  if (item.type === "function_call") {
+    const { parsed_arguments, ...rest } = item;
+    return rest;
+  }
+  if (item.type === "message") {
+    return { ...item, content: item.content.map(({ parsed, ...rest }: any) => rest) };
+  }
+  return item;
+}
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-        const response = await client.responses.create({
-            model,
-            instructions,
-            input,
-            tools: toolDefinitions,
-        });
+export async function answerPlayer(playerId: string, message: string): Promise<SupportResponse> {
+  const early = checkBeforeModel(playerId, message);
+  if (early) {
+    console.log(`[guardrail] escalated before model: ${early.escalationReason}`);
+    return early;
+  }
 
-        const toolCalls = response.output.filter((item) => item.type === "function_call");
+  const model = process.env.OPENAI_MODEL!;
+  const instructions = buildInstructions();
+  const input: any[] = [{ role: "user", content: message }];
 
-        if (toolCalls.length === 0) {
-            return response.output_text;
-        }
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const response = await client.responses.parse({
+      model,
+      instructions,
+      input,
+      tools: toolDefinitions,
+      text: { format: zodTextFormat(SupportResponseSchema, "support_response") },
+    });
 
-        input.push(...response.output);
+    const toolCalls = response.output.filter((item) => item.type === "function_call");
 
-        for (const call of toolCalls) {
-            const result = runTool(call.name, playerId);
-            console.log(`[tool] ${call.name} ->`, JSON.stringify(result));
-            input.push({
-                type: "function_call_output",
-                call_id: call.call_id,
-                output: JSON.stringify(result),
-            });
-        }
+    if (toolCalls.length === 0) {
+      if (!response.output_parsed) {
+        throw new Error("Model returned no structured output");
+      }
+      return enforceAfterModel(response.output_parsed);
     }
 
-    throw new Error("Too many tool rounds without a final answer");
+    input.push(...response.output.map(toInputItem));
+
+    for (const call of toolCalls) {
+      const result = runTool(call.name, playerId);
+      console.log(`[tool] ${call.name} ->`, JSON.stringify(result));
+      input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(result) });
+    }
+  }
+
+  throw new Error("Too many tool rounds without a final answer");
 }
