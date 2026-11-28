@@ -46,8 +46,16 @@ app.post("/chat", async (req, res) => {
     const result = await answerPlayer(playerId, message);
     res.json(result);
   } catch (err) {
-    console.error(`[error] request ${res.locals.requestId}`, err);
-    res.json(FALLBACK_RESPONSE);
+    const e = err as any;
+    const reason = e?.code === "invalid_prompt" ? "provider_policy_block" : "assistant_error";
+    console.error(`[error] request ${res.locals.requestId}`, {
+      reason,
+      message: e?.message,
+      status: e?.status,
+      code: e?.code,
+      openaiRequestId: e?.requestID,
+    });
+    res.json({ ...FALLBACK_RESPONSE, escalationReason: reason });
   }
 });
 
